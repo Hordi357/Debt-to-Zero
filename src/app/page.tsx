@@ -1,65 +1,101 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import Link from "next/link";
+import { useMemo } from "react";
+import { useAppData } from "@/lib/store";
+import { simulatePayoff } from "@/lib/payoff";
+import { formatCurrency, formatMonths } from "@/lib/format";
+
+export default function Dashboard() {
+  const { data, hydrated } = useAppData();
+
+  const avalanche = useMemo(
+    () => simulatePayoff(data.debts, data.extraPayment, "avalanche"),
+    [data.debts, data.extraPayment]
+  );
+
+  if (!hydrated) return null;
+
+  const totalDebt = data.debts.reduce((s, d) => s + d.balance, 0);
+  const totalIncome = data.income.reduce((s, i) => s + i.monthlyAmount, 0);
+  const hasDebts = data.debts.length > 0;
+  const hasIncome = data.income.length > 0;
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="flex flex-col gap-8">
+      <div>
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <p className="mt-1 text-sm text-black/60 dark:text-white/60">
+          A clear-eyed view of where you stand — and how fast you can be debt-free without giving up your life.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <StatCard label="Total debt" value={formatCurrency(totalDebt)} />
+        <StatCard label="Monthly income" value={formatCurrency(totalIncome)} />
+        <StatCard label="Extra toward debt" value={formatCurrency(data.extraPayment) + "/mo"} />
+        <StatCard
+          label="Debt-free in"
+          value={hasDebts && avalanche.feasible ? formatMonths(avalanche.months) : "—"}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </div>
+
+      {(!hasDebts || !hasIncome) && (
+        <section className="rounded-lg border border-dashed border-black/20 p-5 dark:border-white/20">
+          <h2 className="font-semibold">Get started</h2>
+          <ol className="mt-3 flex flex-col gap-2 text-sm">
+            <ChecklistItem done={hasDebts} href="/debts" label="Add your debts (balances, APRs, minimum payments)" />
+            <ChecklistItem done={hasIncome} href="/income" label="Add your income and set your lifestyle budget" />
+            <ChecklistItem done={data.transactions.length > 0} href="/import" label="Import bank statements (optional, sanity-checks your budget)" />
+            <ChecklistItem done={data.extraPayment > 0} href="/plan" label="Review your avalanche vs. snowball payoff plan" />
+          </ol>
+        </section>
+      )}
+
+      {hasDebts && (
+        <section className="rounded-lg border border-black/10 p-5 dark:border-white/10">
+          <h2 className="font-semibold">Your debts</h2>
+          <ul className="mt-3 flex flex-col gap-2 text-sm">
+            {data.debts.map((d) => (
+              <li key={d.id} className="flex items-center justify-between">
+                <span>{d.name}</span>
+                <span className="text-black/60 dark:text-white/60">
+                  {formatCurrency(d.balance)} @ {d.apr}%
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Link href="/plan" className="mt-4 inline-block text-sm font-medium underline">
+            See your full payoff plan →
+          </Link>
+        </section>
+      )}
     </div>
+  );
+}
+
+function StatCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-black/10 p-4 dark:border-white/10">
+      <p className="text-xs text-black/50 dark:text-white/50">{label}</p>
+      <p className="mt-1 text-lg font-semibold">{value}</p>
+    </div>
+  );
+}
+
+function ChecklistItem({ done, href, label }: { done: boolean; href: string; label: string }) {
+  return (
+    <li className="flex items-center gap-2">
+      <span
+        className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${
+          done ? "bg-green-600 text-white" : "border border-black/30 dark:border-white/30"
+        }`}
+      >
+        {done ? "✓" : ""}
+      </span>
+      <Link href={href} className={done ? "text-black/50 line-through dark:text-white/50" : "underline"}>
+        {label}
+      </Link>
+    </li>
   );
 }
