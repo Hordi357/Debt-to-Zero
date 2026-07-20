@@ -55,12 +55,24 @@ create table if not exists subscriptions (
   created_at timestamptz default now()
 );
 
+create table if not exists savings_goals (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  name text not null,
+  target_amount numeric not null,
+  current_saved numeric not null default 0,
+  monthly_contribution numeric not null default 0,
+  target_date date,
+  created_at timestamptz default now()
+);
+
 alter table debts enable row level security;
 alter table income_sources enable row level security;
 alter table bills enable row level security;
 alter table transactions enable row level security;
 alter table user_settings enable row level security;
 alter table subscriptions enable row level security;
+alter table savings_goals enable row level security;
 
 create policy "owner access" on debts
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -78,4 +90,7 @@ create policy "owner access" on user_settings
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "owner access" on subscriptions
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on savings_goals
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

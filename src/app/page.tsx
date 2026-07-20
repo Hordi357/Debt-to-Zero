@@ -5,7 +5,8 @@ import { useMemo } from "react";
 import { useAppData } from "@/lib/store";
 import { simulatePayoff } from "@/lib/payoff";
 import { detectSubscriptions } from "@/lib/subscriptions";
-import { totalMonthlyIncome, totalMonthlyBills, totalMonthlySubscriptions } from "@/lib/cashflow";
+import { totalMonthlyIncome, totalMonthlyBills, totalMonthlySubscriptions, totalMonthlySavings } from "@/lib/cashflow";
+import { projectGoal } from "@/lib/savings";
 import { formatCurrency, formatMonths } from "@/lib/format";
 
 export default function Dashboard() {
@@ -38,11 +39,12 @@ export default function Dashboard() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-7">
         <StatCard label="Total debt" value={formatCurrency(totalDebt)} />
         <StatCard label="Monthly income" value={formatCurrency(totalMonthlyIncome(data))} />
         <StatCard label="Monthly bills" value={formatCurrency(totalMonthlyBills(data))} />
         <StatCard label="Subscriptions" value={formatCurrency(totalMonthlySubscriptions(data)) + "/mo"} />
+        <StatCard label="Saving for goals" value={formatCurrency(totalMonthlySavings(data)) + "/mo"} />
         <StatCard label="Extra toward debt" value={formatCurrency(data.extraPayment) + "/mo"} />
         <StatCard
           label="Debt-free in"
@@ -87,6 +89,28 @@ export default function Dashboard() {
           </ul>
           <Link href="/plan" className="mt-4 inline-block text-sm font-medium underline">
             See your full payoff plan →
+          </Link>
+        </section>
+      )}
+
+      {data.savingsGoals.length > 0 && (
+        <section className="rounded-lg border border-black/10 p-5 dark:border-white/10">
+          <h2 className="font-semibold">Savings goals</h2>
+          <ul className="mt-3 flex flex-col gap-2 text-sm">
+            {data.savingsGoals.map((g) => {
+              const { progressPct } = projectGoal(g);
+              return (
+                <li key={g.id} className="flex items-center justify-between">
+                  <span>{g.name}</span>
+                  <span className="text-black/60 dark:text-white/60">
+                    {formatCurrency(g.currentSaved)} / {formatCurrency(g.targetAmount)} ({Math.round(progressPct)}%)
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <Link href="/savings" className="mt-4 inline-block text-sm font-medium underline">
+            Manage savings goals →
           </Link>
         </section>
       )}

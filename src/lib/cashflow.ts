@@ -17,13 +17,18 @@ export function totalMonthlyDebtMinimums(data: AppData): number {
   return data.debts.reduce((s, d) => s + d.minPayment, 0);
 }
 
-/** Income minus bills, subscriptions, discretionary spending, and debt minimums. */
+export function totalMonthlySavings(data: AppData): number {
+  return data.savingsGoals.reduce((s, g) => s + g.monthlyContribution, 0);
+}
+
+/** Income minus bills, subscriptions, discretionary spending, savings contributions, and debt minimums. */
 export function availableForDebt(data: AppData): number {
   const available =
     totalMonthlyIncome(data) -
     totalMonthlyBills(data) -
     totalMonthlySubscriptions(data) -
     data.budget.discretionaryMonthly -
+    totalMonthlySavings(data) -
     totalMonthlyDebtMinimums(data);
   return Math.max(0, available);
 }

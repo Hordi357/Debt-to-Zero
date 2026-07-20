@@ -7,6 +7,7 @@ import {
   totalMonthlyIncome,
   totalMonthlyBills,
   totalMonthlySubscriptions,
+  totalMonthlySavings,
   totalMonthlyDebtMinimums,
   availableForDebt,
 } from "@/lib/cashflow";
@@ -194,7 +195,7 @@ export default function IncomePage() {
           </label>
           <p className="mb-2 text-xs text-black/50 dark:text-white/50">
             Dining out, groceries, random purchases — a catch-all for day-to-day spending you don&apos;t want to
-            itemize. (Subscriptions are tracked separately and already counted below.)
+            itemize. (Subscriptions and savings goals are tracked separately and already counted below.)
           </p>
           <input
             className={inputClass}
@@ -210,7 +211,7 @@ export default function IncomePage() {
 
       <section className="rounded-lg border border-black/10 bg-black/5 p-4 dark:border-white/10 dark:bg-white/5">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">Cashflow summary</h2>
-        <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+        <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
           <div>
             <dt className="text-black/50 dark:text-white/50">Total income</dt>
             <dd className="text-base font-medium">{formatCurrency(totalMonthlyIncome(data))}</dd>
@@ -226,6 +227,10 @@ export default function IncomePage() {
           <div>
             <dt className="text-black/50 dark:text-white/50">Discretionary</dt>
             <dd className="text-base font-medium">{formatCurrency(data.budget.discretionaryMonthly)}</dd>
+          </div>
+          <div>
+            <dt className="text-black/50 dark:text-white/50">Savings goals</dt>
+            <dd className="text-base font-medium">{formatCurrency(totalMonthlySavings(data))}</dd>
           </div>
           <div>
             <dt className="text-black/50 dark:text-white/50">Debt minimums</dt>

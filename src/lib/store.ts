@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { useAuth } from "./auth-context";
-import { AppData, emptyAppData, Bill, Cadence, Debt, IncomeSource, Subscription, Transaction } from "./types";
+import { AppData, emptyAppData, Bill, Cadence, Debt, IncomeSource, SavingsGoal, Subscription, Transaction } from "./types";
 
 export function genId() {
   return Math.random().toString(36).slice(2, 10);
@@ -33,6 +33,14 @@ type BillRow = { id: string; name: string; amount: number; cadence: string };
 type TransactionRow = { id: string; date: string; description: string; amount: number };
 type SettingsRow = { discretionary_monthly: number; extra_payment: number };
 type SubscriptionRow = { id: string; name: string; amount: number; cadence: string; last_charge_date: string };
+type SavingsGoalRow = {
+  id: string;
+  name: string;
+  target_amount: number;
+  current_saved: number;
+  monthly_contribution: number;
+  target_date: string | null;
+};
 
 const mapDebt = (r: DebtRow): Debt => ({ id: r.id, name: r.name, balance: Number(r.balance), apr: Number(r.apr), minPayment: Number(r.min_payment) });
 const mapIncome = (r: IncomeRow): IncomeSource => ({ id: r.id, name: r.name, monthlyAmount: Number(r.monthly_amount) });
@@ -44,6 +52,14 @@ const mapSubscription = (r: SubscriptionRow): Subscription => ({
   amount: Number(r.amount),
   cadence: r.cadence as Cadence,
   lastChargeDate: r.last_charge_date,
+});
+const mapSavingsGoal = (r: SavingsGoalRow): SavingsGoal => ({
+  id: r.id,
+  name: r.name,
+  targetAmount: Number(r.target_amount),
+  currentSaved: Number(r.current_saved),
+  monthlyContribution: Number(r.monthly_contribution),
+  targetDate: r.target_date ?? undefined,
 });
 
 /**
@@ -76,18 +92,20 @@ export function useAppData() {
 
       setHydrated(false);
 
-      const [debtsRes, incomeRes, billsRes, txRes, settingsRes, subsRes] = await Promise.all([
+      const [debtsRes, incomeRes, billsRes, txRes, settingsRes, subsRes, goalsRes] = await Promise.all([
         supabase.from("debts").select("*").order("created_at"),
         supabase.from("income_sources").select("*").order("created_at"),
         supabase.from("bills").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("date"),
         supabase.from("user_settings").select("*").maybeSingle(),
         supabase.from("subscriptions").select("*").order("created_at"),
+        supabase.from("savings_goals").select("*").order("created_at"),
       ]);
 
       if (cancelled) return;
 
-      const firstError = debtsRes.error || incomeRes.error || billsRes.error || txRes.error || settingsRes.error || subsRes.error;
+      const firstError =
+        debtsRes.error || incomeRes.error || billsRes.error || txRes.error || settingsRes.error || subsRes.error || goalsRes.error;
       if (firstError) {
         setSyncError(
           `Couldn't load your data (${firstError.message}). Have you run the latest supabase migration in the Supabase SQL Editor yet?`
@@ -101,6 +119,7 @@ export function useAppData() {
         bills: ((billsRes.data as BillRow[]) ?? []).map(mapBill),
         transactions: ((txRes.data as TransactionRow[]) ?? []).map(mapTransaction),
         subscriptions: ((subsRes.data as SubscriptionRow[]) ?? []).map(mapSubscription),
+        savingsGoals: ((goalsRes.data as SavingsGoalRow[]) ?? []).map(mapSavingsGoal),
         budget: {
           discretionaryMonthly: Number(settings?.discretionary_monthly ?? 0),
         },
@@ -156,6 +175,22 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   const nextSubIds = new Set(next.subscriptions.map((s) => s.id));
   const addedSubs = next.subscriptions.filter((s) => !prevSubIds.has(s.id));
   const removedSubIds = prev.subscriptions.filter((s) => !nextSubIds.has(s.id)).map((s) => s.id);
+
+  const prevGoalsById = new Map(prev.savingsGoals.map((g) => [g.id, g]));
+  const nextGoalIds = new Set(next.savingsGoals.map((g) => g.id));
+  const addedGoals = next.savingsGoals.filter((g) => !prevGoalsById.has(g.id));
+  const removedGoalIds = prev.savingsGoals.filter((g) => !nextGoalIds.has(g.id)).map((g) => g.id);
+  const changedGoals = next.savingsGoals.filter((g) => {
+    const p = prevGoalsById.get(g.id);
+    if (!p) return false;
+    return (
+      p.name !== g.name ||
+      p.targetAmount !== g.targetAmount ||
+      p.currentSaved !== g.currentSaved ||
+      p.monthlyContribution !== g.monthlyContribution ||
+      p.targetDate !== g.targetDate
+    );
+  });
 
   const settingsChanged =
     prev.budget.discretionaryMonthly !== next.budget.discretionaryMonthly ||
@@ -218,6 +253,43 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   if (removedSubIds.length) {
     const { error } = await supabase.from("subscriptions").delete().in("id", removedSubIds);
     record("removing subscription", error);
+  }
+
+  if (addedGoals.length) {
+    const { error } = await supabase.from("savings_goals").insert(
+      addedGoals.map((g) => ({
+        id: g.id,
+        user_id: userId,
+        name: g.name,
+        target_amount: g.targetAmount,
+        current_saved: g.currentSaved,
+        monthly_contribution: g.monthlyContribution,
+        target_date: g.targetDate ?? null,
+      }))
+    );
+    record("adding savings goal", error);
+  }
+  if (removedGoalIds.length) {
+    const { error } = await supabase.from("savings_goals").delete().in("id", removedGoalIds);
+    record("removing savings goal", error);
+  }
+  if (changedGoals.length) {
+    const results = await Promise.all(
+      changedGoals.map((g) =>
+        supabase
+          .from("savings_goals")
+          .update({
+            name: g.name,
+            target_amount: g.targetAmount,
+            current_saved: g.currentSaved,
+            monthly_contribution: g.monthlyContribution,
+            target_date: g.targetDate ?? null,
+          })
+          .eq("id", g.id)
+      )
+    );
+    const updateError = results.find((r) => r.error)?.error ?? null;
+    record("updating savings goal", updateError);
   }
 
   if (settingsChanged) {

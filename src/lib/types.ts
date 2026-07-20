@@ -42,6 +42,15 @@ export type Subscription = {
   lastChargeDate: string; // ISO date
 };
 
+export type SavingsGoal = {
+  id: string;
+  name: string; // e.g. "Italy Trip"
+  targetAmount: number;
+  currentSaved: number;
+  monthlyContribution: number;
+  targetDate?: string; // optional ISO date, e.g. departure date
+};
+
 export type AppData = {
   debts: Debt[];
   income: IncomeSource[];
@@ -49,6 +58,7 @@ export type AppData = {
   budget: Budget;
   transactions: Transaction[];
   subscriptions: Subscription[];
+  savingsGoals: SavingsGoal[];
   extraPayment: number; // additional amount beyond minimums the user wants to put toward debt each month
 };
 
@@ -59,5 +69,6 @@ export const emptyAppData: AppData = {
   budget: { discretionaryMonthly: 0 },
   transactions: [],
   subscriptions: [],
+  savingsGoals: [],
   extraPayment: 0,
 };

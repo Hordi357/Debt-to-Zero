@@ -10,6 +10,7 @@ const LINKS = [
   { href: "/income", label: "Income & Budget" },
   { href: "/import", label: "Import Statements" },
   { href: "/subscriptions", label: "Subscriptions" },
+  { href: "/savings", label: "Savings Goals" },
   { href: "/plan", label: "Payoff Plan" },
 ];
 
