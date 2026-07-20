@@ -21,7 +21,7 @@ export default function Nav() {
   return (
     <header className="border-b border-black/10 dark:border-white/10">
       <nav className="mx-auto flex max-w-5xl flex-wrap items-center gap-1 px-4 py-3">
-        <span className="mr-4 font-semibold tracking-tight">DebtPlanner</span>
+        <span className="mr-4 font-semibold tracking-tight">Debt to Zero</span>
         {LINKS.map((link) => {
           const active = pathname === link.href;
           return (

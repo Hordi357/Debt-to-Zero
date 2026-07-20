@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "DebtPlanner",
+  title: "Debt to Zero",
   description: "Analyze your finances and plan a debt-free future without giving up your lifestyle.",
 };
 

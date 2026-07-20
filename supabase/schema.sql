@@ -1,5 +1,5 @@
 -- Run this once in the Supabase SQL Editor (Project -> SQL Editor -> New query -> Run).
--- Creates the tables DebtPlanner needs and locks each row to its owning user.
+-- Creates the tables Debt to Zero needs and locks each row to its owning user.
 
 create table if not exists debts (
   id text primary key,
