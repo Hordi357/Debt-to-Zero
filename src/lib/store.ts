@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { useAuth } from "./auth-context";
 import { AppData, emptyAppData, Debt, IncomeSource, Transaction } from "./types";
@@ -45,6 +45,10 @@ export function useAppData() {
   const { user, loading: authLoading } = useAuth();
   const [data, setData] = useState<AppData>(emptyAppData);
   const [hydrated, setHydrated] = useState(false);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -100,11 +104,14 @@ export function useAppData() {
   const update = useCallback(
     (updater: (prev: AppData) => AppData) => {
       if (!user) return;
-      setData((prev) => {
-        const next = updater(prev);
-        syncChanges(user.id, prev, next);
-        return next;
-      });
+      // Read/write via a ref (not the setState updater form) so this side effect
+      // — syncing to Supabase — only runs once per call, even under Strict Mode's
+      // double-invocation of state updater functions.
+      const prev = dataRef.current;
+      const next = updater(prev);
+      dataRef.current = next;
+      setData(next);
+      syncChanges(user.id, prev, next);
     },
     [user]
   );
