@@ -1,6 +1,9 @@
--- Run this once in the Supabase SQL Editor (Project -> SQL Editor -> New query -> Run).
--- Creates the tables Debt to Zero needs and locks each row to its owning user.
--- (For an existing database, use the numbered migration files instead of re-running this.)
+-- Baseline migration representing the schema already live in production as of
+-- 2026-07-20 (previously applied by hand via the SQL Editor: schema.sql,
+-- 002_add_subscriptions.sql, 003_add_bills.sql, 004_add_savings_goals.sql).
+-- Marked as already-applied via `supabase migration repair` rather than run,
+-- since the tables already exist. New schema changes from here on are new
+-- migration files applied via `supabase db push`.
 
 create table if not exists debts (
   id text primary key,

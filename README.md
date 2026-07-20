@@ -18,7 +18,9 @@ NEXT_PUBLIC_SUPABASE_URL=your-project-url
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
 
-Run `supabase/schema.sql` in your Supabase project's SQL Editor once to create the required tables.
+Schema is managed via Supabase CLI migrations in `supabase/migrations/`. Link the project once with
+`npx supabase link --project-ref <ref>`, then apply migrations with `npx supabase db push`. New schema
+changes go in a new file created with `npx supabase migration new <name>`.
 
 ## Stack
 
