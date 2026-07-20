@@ -1,67 +1,184 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
-import { AppData, emptyAppData } from "./types";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { supabase } from "./supabase";
+import { useAuth } from "./auth-context";
+import { AppData, emptyAppData, Debt, IncomeSource, Transaction } from "./types";
 
-const STORAGE_KEY = "debtplanner:data:v1";
-
-let currentData: AppData = emptyAppData;
-let initialized = false;
-const listeners = new Set<() => void>();
-
-function ensureInitialized() {
-  if (initialized || typeof window === "undefined") return;
-  initialized = true;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) currentData = { ...emptyAppData, ...JSON.parse(raw) };
-  } catch {
-    currentData = emptyAppData;
-  }
+export function genId() {
+  return Math.random().toString(36).slice(2, 10);
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+// Small pub-sub so any component can surface the last sync error without prop-drilling.
+let lastSyncError: string | null = null;
+const errorListeners = new Set<() => void>();
+function setSyncError(msg: string | null) {
+  lastSyncError = msg;
+  errorListeners.forEach((l) => l());
+}
+export function useSyncError() {
+  return useSyncExternalStore(
+    (listener) => {
+      errorListeners.add(listener);
+      return () => errorListeners.delete(listener);
+    },
+    () => lastSyncError,
+    () => null
+  );
 }
 
-function getDataSnapshot(): AppData {
-  ensureInitialized();
-  return currentData;
-}
+type DebtRow = { id: string; name: string; balance: number; apr: number; min_payment: number };
+type IncomeRow = { id: string; name: string; monthly_amount: number };
+type TransactionRow = { id: string; date: string; description: string; amount: number };
+type SettingsRow = { essential_monthly: number; lifestyle_monthly: number; extra_payment: number };
 
-function getServerDataSnapshot(): AppData {
-  return emptyAppData;
-}
-
-function getHydratedSnapshot(): boolean {
-  ensureInitialized();
-  return initialized;
-}
-
-function setData(next: AppData) {
-  currentData = next;
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  }
-  listeners.forEach((l) => l());
-}
+const mapDebt = (r: DebtRow): Debt => ({ id: r.id, name: r.name, balance: Number(r.balance), apr: Number(r.apr), minPayment: Number(r.min_payment) });
+const mapIncome = (r: IncomeRow): IncomeSource => ({ id: r.id, name: r.name, monthlyAmount: Number(r.monthly_amount) });
+const mapTransaction = (r: TransactionRow): Transaction => ({ id: r.id, date: r.date, description: r.description, amount: Number(r.amount) });
 
 /**
- * Local-storage backed app data store. Swap the internals of this hook for a
- * Supabase-backed implementation later without changing call sites.
+ * Supabase-backed app data store, scoped to the signed-in user via RLS.
+ * `update` takes a full-state updater (same shape pages already use) and
+ * diffs prev/next to push only the rows that actually changed.
  */
 export function useAppData() {
-  const data = useSyncExternalStore(subscribe, getDataSnapshot, getServerDataSnapshot);
-  const hydrated = useSyncExternalStore(subscribe, getHydratedSnapshot, () => false);
+  const { user, loading: authLoading } = useAuth();
+  const [data, setData] = useState<AppData>(emptyAppData);
+  const [hydrated, setHydrated] = useState(false);
 
-  const update = useCallback((updater: (prev: AppData) => AppData) => {
-    setData(updater(currentData));
-  }, []);
+  useEffect(() => {
+    if (authLoading) return;
+
+    let cancelled = false;
+
+    (async () => {
+      if (!user) {
+        await Promise.resolve();
+        if (cancelled) return;
+        setData(emptyAppData);
+        setHydrated(true);
+        return;
+      }
+
+      setHydrated(false);
+
+      const [debtsRes, incomeRes, txRes, settingsRes] = await Promise.all([
+        supabase.from("debts").select("*").order("created_at"),
+        supabase.from("income_sources").select("*").order("created_at"),
+        supabase.from("transactions").select("*").order("date"),
+        supabase.from("user_settings").select("*").maybeSingle(),
+      ]);
+
+      if (cancelled) return;
+
+      const firstError = debtsRes.error || incomeRes.error || txRes.error || settingsRes.error;
+      if (firstError) {
+        setSyncError(
+          `Couldn't load your data (${firstError.message}). Have you run supabase/schema.sql in the Supabase SQL Editor yet?`
+        );
+      }
+
+      const settings = settingsRes.data as SettingsRow | null;
+      setData({
+        debts: ((debtsRes.data as DebtRow[]) ?? []).map(mapDebt),
+        income: ((incomeRes.data as IncomeRow[]) ?? []).map(mapIncome),
+        transactions: ((txRes.data as TransactionRow[]) ?? []).map(mapTransaction),
+        budget: {
+          essentialMonthly: Number(settings?.essential_monthly ?? 0),
+          lifestyleMonthly: Number(settings?.lifestyle_monthly ?? 0),
+        },
+        extraPayment: Number(settings?.extra_payment ?? 0),
+      });
+      setHydrated(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  const update = useCallback(
+    (updater: (prev: AppData) => AppData) => {
+      if (!user) return;
+      setData((prev) => {
+        const next = updater(prev);
+        syncChanges(user.id, prev, next);
+        return next;
+      });
+    },
+    [user]
+  );
 
   return { data, update, hydrated };
 }
 
-export function genId() {
-  return Math.random().toString(36).slice(2, 10);
+async function syncChanges(userId: string, prev: AppData, next: AppData) {
+  const prevDebtIds = new Set(prev.debts.map((d) => d.id));
+  const nextDebtIds = new Set(next.debts.map((d) => d.id));
+  const addedDebts = next.debts.filter((d) => !prevDebtIds.has(d.id));
+  const removedDebtIds = prev.debts.filter((d) => !nextDebtIds.has(d.id)).map((d) => d.id);
+
+  const prevIncomeIds = new Set(prev.income.map((i) => i.id));
+  const nextIncomeIds = new Set(next.income.map((i) => i.id));
+  const addedIncome = next.income.filter((i) => !prevIncomeIds.has(i.id));
+  const removedIncomeIds = prev.income.filter((i) => !nextIncomeIds.has(i.id)).map((i) => i.id);
+
+  const prevTxIds = new Set(prev.transactions.map((t) => t.id));
+  const addedTx = next.transactions.filter((t) => !prevTxIds.has(t.id));
+  const clearedTx = next.transactions.length === 0 && prev.transactions.length > 0;
+
+  const settingsChanged =
+    prev.budget.essentialMonthly !== next.budget.essentialMonthly ||
+    prev.budget.lifestyleMonthly !== next.budget.lifestyleMonthly ||
+    prev.extraPayment !== next.extraPayment;
+
+  const errors: string[] = [];
+  const record = (label: string, error: { message: string } | null) => {
+    if (error) errors.push(`${label}: ${error.message}`);
+  };
+
+  if (addedDebts.length) {
+    const { error } = await supabase
+      .from("debts")
+      .insert(addedDebts.map((d) => ({ id: d.id, user_id: userId, name: d.name, balance: d.balance, apr: d.apr, min_payment: d.minPayment })));
+    record("adding debt", error);
+  }
+  if (removedDebtIds.length) {
+    const { error } = await supabase.from("debts").delete().in("id", removedDebtIds);
+    record("removing debt", error);
+  }
+
+  if (addedIncome.length) {
+    const { error } = await supabase
+      .from("income_sources")
+      .insert(addedIncome.map((i) => ({ id: i.id, user_id: userId, name: i.name, monthly_amount: i.monthlyAmount })));
+    record("adding income", error);
+  }
+  if (removedIncomeIds.length) {
+    const { error } = await supabase.from("income_sources").delete().in("id", removedIncomeIds);
+    record("removing income", error);
+  }
+
+  if (clearedTx) {
+    const { error } = await supabase.from("transactions").delete().eq("user_id", userId);
+    record("clearing transactions", error);
+  } else if (addedTx.length) {
+    const { error } = await supabase
+      .from("transactions")
+      .insert(addedTx.map((t) => ({ id: t.id, user_id: userId, date: t.date, description: t.description, amount: t.amount })));
+    record("importing transactions", error);
+  }
+
+  if (settingsChanged) {
+    const { error } = await supabase.from("user_settings").upsert({
+      user_id: userId,
+      essential_monthly: next.budget.essentialMonthly,
+      lifestyle_monthly: next.budget.lifestyleMonthly,
+      extra_payment: next.extraPayment,
+      updated_at: new Date().toISOString(),
+    });
+    record("saving budget", error);
+  }
+
+  setSyncError(errors.length ? errors.join("; ") : null);
 }

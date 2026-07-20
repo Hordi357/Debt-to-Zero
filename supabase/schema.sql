@@ -1,0 +1,54 @@
+-- Run this once in the Supabase SQL Editor (Project -> SQL Editor -> New query -> Run).
+-- Creates the tables DebtPlanner needs and locks each row to its owning user.
+
+create table if not exists debts (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  name text not null,
+  balance numeric not null,
+  apr numeric not null,
+  min_payment numeric not null,
+  created_at timestamptz default now()
+);
+
+create table if not exists income_sources (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  name text not null,
+  monthly_amount numeric not null,
+  created_at timestamptz default now()
+);
+
+create table if not exists transactions (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  date date not null,
+  description text not null,
+  amount numeric not null,
+  created_at timestamptz default now()
+);
+
+create table if not exists user_settings (
+  user_id uuid primary key references auth.users(id) default auth.uid(),
+  essential_monthly numeric not null default 0,
+  lifestyle_monthly numeric not null default 0,
+  extra_payment numeric not null default 0,
+  updated_at timestamptz default now()
+);
+
+alter table debts enable row level security;
+alter table income_sources enable row level security;
+alter table transactions enable row level security;
+alter table user_settings enable row level security;
+
+create policy "owner access" on debts
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on income_sources
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on transactions
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on user_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

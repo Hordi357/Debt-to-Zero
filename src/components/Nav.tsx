@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/lib/auth-context";
 
 const LINKS = [
   { href: "/", label: "Dashboard" },
@@ -13,6 +14,9 @@ const LINKS = [
 
 export default function Nav() {
   const pathname = usePathname();
+  const { user, signOut } = useAuth();
+
+  if (pathname === "/login") return null;
 
   return (
     <header className="border-b border-black/10 dark:border-white/10">
@@ -34,6 +38,14 @@ export default function Nav() {
             </Link>
           );
         })}
+        {user && (
+          <div className="ml-auto flex items-center gap-3 text-sm">
+            <span className="text-black/50 dark:text-white/50">{user.email}</span>
+            <button onClick={() => signOut()} className="rounded-md px-3 py-1.5 hover:bg-black/5 dark:hover:bg-white/10">
+              Sign out
+            </button>
+          </div>
+        )}
       </nav>
     </header>
   );
