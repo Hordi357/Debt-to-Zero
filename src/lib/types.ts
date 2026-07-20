@@ -12,9 +12,17 @@ export type IncomeSource = {
   monthlyAmount: number;
 };
 
+export type Cadence = "weekly" | "monthly" | "quarterly" | "annual";
+
+export type Bill = {
+  id: string;
+  name: string; // rent/mortgage, utilities, insurance, phone, etc.
+  amount: number;
+  cadence: Cadence;
+};
+
 export type Budget = {
-  essentialMonthly: number; // rent, utilities, groceries, insurance, etc.
-  lifestyleMonthly: number; // dining out, entertainment, subscriptions, etc.
+  discretionaryMonthly: number; // catch-all for cash spending not worth itemizing (dining out, misc purchases)
 };
 
 export type Transaction = {
@@ -26,19 +34,18 @@ export type Transaction = {
 
 export type PayoffStrategy = "avalanche" | "snowball";
 
-export type SubscriptionCadence = "weekly" | "monthly" | "quarterly" | "annual";
-
 export type Subscription = {
   id: string;
   name: string;
   amount: number;
-  cadence: SubscriptionCadence;
+  cadence: Cadence;
   lastChargeDate: string; // ISO date
 };
 
 export type AppData = {
   debts: Debt[];
   income: IncomeSource[];
+  bills: Bill[];
   budget: Budget;
   transactions: Transaction[];
   subscriptions: Subscription[];
@@ -48,7 +55,8 @@ export type AppData = {
 export const emptyAppData: AppData = {
   debts: [],
   income: [],
-  budget: { essentialMonthly: 0, lifestyleMonthly: 0 },
+  bills: [],
+  budget: { discretionaryMonthly: 0 },
   transactions: [],
   subscriptions: [],
   extraPayment: 0,

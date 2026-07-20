@@ -2,7 +2,8 @@
 
 import { useMemo } from "react";
 import { useAppData, genId } from "@/lib/store";
-import { detectSubscriptions, monthlyEquivalent } from "@/lib/subscriptions";
+import { detectSubscriptions } from "@/lib/subscriptions";
+import { monthlyEquivalent } from "@/lib/recurring";
 import { Subscription } from "@/lib/types";
 import { formatCurrency } from "@/lib/format";
 

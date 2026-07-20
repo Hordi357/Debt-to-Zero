@@ -1,10 +1,10 @@
-import { SubscriptionCadence, Transaction } from "./types";
+import { Cadence, Transaction } from "./types";
 
 export type DetectedSubscription = {
   key: string;
   name: string;
   amount: number;
-  cadence: SubscriptionCadence;
+  cadence: Cadence;
   occurrences: number;
   lastChargeDate: string;
 };
@@ -84,7 +84,7 @@ function median(nums: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
-function classifyCadence(avgIntervalDays: number): SubscriptionCadence | null {
+function classifyCadence(avgIntervalDays: number): Cadence | null {
   if (avgIntervalDays >= 5 && avgIntervalDays <= 10) return "weekly";
   if (avgIntervalDays >= 25 && avgIntervalDays <= 35) return "monthly";
   if (avgIntervalDays >= 80 && avgIntervalDays <= 100) return "quarterly";
@@ -139,17 +139,4 @@ export function detectSubscriptions(transactions: Transaction[]): DetectedSubscr
   }
 
   return results.sort((a, b) => b.amount - a.amount);
-}
-
-export function monthlyEquivalent(amount: number, cadence: SubscriptionCadence): number {
-  switch (cadence) {
-    case "weekly":
-      return amount * 4.345;
-    case "monthly":
-      return amount;
-    case "quarterly":
-      return amount / 3;
-    case "annual":
-      return amount / 12;
-  }
 }

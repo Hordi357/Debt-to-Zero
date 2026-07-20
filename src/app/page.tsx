@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useAppData } from "@/lib/store";
 import { simulatePayoff } from "@/lib/payoff";
-import { detectSubscriptions, monthlyEquivalent } from "@/lib/subscriptions";
+import { detectSubscriptions } from "@/lib/subscriptions";
+import { totalMonthlyIncome, totalMonthlyBills, totalMonthlySubscriptions } from "@/lib/cashflow";
 import { formatCurrency, formatMonths } from "@/lib/format";
 
 export default function Dashboard() {
@@ -24,10 +25,9 @@ export default function Dashboard() {
   if (!hydrated) return null;
 
   const totalDebt = data.debts.reduce((s, d) => s + d.balance, 0);
-  const totalIncome = data.income.reduce((s, i) => s + i.monthlyAmount, 0);
-  const totalSubscriptions = data.subscriptions.reduce((s, sub) => s + monthlyEquivalent(sub.amount, sub.cadence), 0);
   const hasDebts = data.debts.length > 0;
   const hasIncome = data.income.length > 0;
+  const hasBills = data.bills.length > 0;
 
   return (
     <div className="flex flex-col gap-8">
@@ -38,15 +38,16 @@ export default function Dashboard() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="Total debt" value={formatCurrency(totalDebt)} />
-        <StatCard label="Monthly income" value={formatCurrency(totalIncome)} />
+        <StatCard label="Monthly income" value={formatCurrency(totalMonthlyIncome(data))} />
+        <StatCard label="Monthly bills" value={formatCurrency(totalMonthlyBills(data))} />
+        <StatCard label="Subscriptions" value={formatCurrency(totalMonthlySubscriptions(data)) + "/mo"} />
         <StatCard label="Extra toward debt" value={formatCurrency(data.extraPayment) + "/mo"} />
         <StatCard
           label="Debt-free in"
           value={hasDebts && avalanche.feasible ? formatMonths(avalanche.months) : "—"}
         />
-        <StatCard label="Subscriptions" value={formatCurrency(totalSubscriptions) + "/mo"} />
       </div>
 
       {untrackedCount > 0 && (
@@ -63,7 +64,8 @@ export default function Dashboard() {
           <h2 className="font-semibold">Get started</h2>
           <ol className="mt-3 flex flex-col gap-2 text-sm">
             <ChecklistItem done={hasDebts} href="/debts" label="Add your debts (balances, APRs, minimum payments)" />
-            <ChecklistItem done={hasIncome} href="/income" label="Add your income and set your lifestyle budget" />
+            <ChecklistItem done={hasIncome} href="/income" label="Add your income sources" />
+            <ChecklistItem done={hasBills} href="/income" label="Add your recurring bills (rent, utilities, insurance, etc.)" />
             <ChecklistItem done={data.transactions.length > 0} href="/import" label="Import bank statements (optional, sanity-checks your budget)" />
             <ChecklistItem done={data.extraPayment > 0} href="/plan" label="Review your avalanche vs. snowball payoff plan" />
           </ol>

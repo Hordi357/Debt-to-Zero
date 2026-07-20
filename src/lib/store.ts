@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { useAuth } from "./auth-context";
-import { AppData, emptyAppData, Debt, IncomeSource, Subscription, SubscriptionCadence, Transaction } from "./types";
+import { AppData, emptyAppData, Bill, Cadence, Debt, IncomeSource, Subscription, Transaction } from "./types";
 
 export function genId() {
   return Math.random().toString(36).slice(2, 10);
@@ -29,18 +29,20 @@ export function useSyncError() {
 
 type DebtRow = { id: string; name: string; balance: number; apr: number; min_payment: number };
 type IncomeRow = { id: string; name: string; monthly_amount: number };
+type BillRow = { id: string; name: string; amount: number; cadence: string };
 type TransactionRow = { id: string; date: string; description: string; amount: number };
-type SettingsRow = { essential_monthly: number; lifestyle_monthly: number; extra_payment: number };
+type SettingsRow = { discretionary_monthly: number; extra_payment: number };
 type SubscriptionRow = { id: string; name: string; amount: number; cadence: string; last_charge_date: string };
 
 const mapDebt = (r: DebtRow): Debt => ({ id: r.id, name: r.name, balance: Number(r.balance), apr: Number(r.apr), minPayment: Number(r.min_payment) });
 const mapIncome = (r: IncomeRow): IncomeSource => ({ id: r.id, name: r.name, monthlyAmount: Number(r.monthly_amount) });
+const mapBill = (r: BillRow): Bill => ({ id: r.id, name: r.name, amount: Number(r.amount), cadence: r.cadence as Cadence });
 const mapTransaction = (r: TransactionRow): Transaction => ({ id: r.id, date: r.date, description: r.description, amount: Number(r.amount) });
 const mapSubscription = (r: SubscriptionRow): Subscription => ({
   id: r.id,
   name: r.name,
   amount: Number(r.amount),
-  cadence: r.cadence as SubscriptionCadence,
+  cadence: r.cadence as Cadence,
   lastChargeDate: r.last_charge_date,
 });
 
@@ -74,9 +76,10 @@ export function useAppData() {
 
       setHydrated(false);
 
-      const [debtsRes, incomeRes, txRes, settingsRes, subsRes] = await Promise.all([
+      const [debtsRes, incomeRes, billsRes, txRes, settingsRes, subsRes] = await Promise.all([
         supabase.from("debts").select("*").order("created_at"),
         supabase.from("income_sources").select("*").order("created_at"),
+        supabase.from("bills").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("date"),
         supabase.from("user_settings").select("*").maybeSingle(),
         supabase.from("subscriptions").select("*").order("created_at"),
@@ -84,10 +87,10 @@ export function useAppData() {
 
       if (cancelled) return;
 
-      const firstError = debtsRes.error || incomeRes.error || txRes.error || settingsRes.error || subsRes.error;
+      const firstError = debtsRes.error || incomeRes.error || billsRes.error || txRes.error || settingsRes.error || subsRes.error;
       if (firstError) {
         setSyncError(
-          `Couldn't load your data (${firstError.message}). Have you run supabase/schema.sql in the Supabase SQL Editor yet?`
+          `Couldn't load your data (${firstError.message}). Have you run the latest supabase migration in the Supabase SQL Editor yet?`
         );
       }
 
@@ -95,11 +98,11 @@ export function useAppData() {
       setData({
         debts: ((debtsRes.data as DebtRow[]) ?? []).map(mapDebt),
         income: ((incomeRes.data as IncomeRow[]) ?? []).map(mapIncome),
+        bills: ((billsRes.data as BillRow[]) ?? []).map(mapBill),
         transactions: ((txRes.data as TransactionRow[]) ?? []).map(mapTransaction),
         subscriptions: ((subsRes.data as SubscriptionRow[]) ?? []).map(mapSubscription),
         budget: {
-          essentialMonthly: Number(settings?.essential_monthly ?? 0),
-          lifestyleMonthly: Number(settings?.lifestyle_monthly ?? 0),
+          discretionaryMonthly: Number(settings?.discretionary_monthly ?? 0),
         },
         extraPayment: Number(settings?.extra_payment ?? 0),
       });
@@ -140,6 +143,11 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   const addedIncome = next.income.filter((i) => !prevIncomeIds.has(i.id));
   const removedIncomeIds = prev.income.filter((i) => !nextIncomeIds.has(i.id)).map((i) => i.id);
 
+  const prevBillIds = new Set(prev.bills.map((b) => b.id));
+  const nextBillIds = new Set(next.bills.map((b) => b.id));
+  const addedBills = next.bills.filter((b) => !prevBillIds.has(b.id));
+  const removedBillIds = prev.bills.filter((b) => !nextBillIds.has(b.id)).map((b) => b.id);
+
   const prevTxIds = new Set(prev.transactions.map((t) => t.id));
   const addedTx = next.transactions.filter((t) => !prevTxIds.has(t.id));
   const clearedTx = next.transactions.length === 0 && prev.transactions.length > 0;
@@ -150,8 +158,7 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   const removedSubIds = prev.subscriptions.filter((s) => !nextSubIds.has(s.id)).map((s) => s.id);
 
   const settingsChanged =
-    prev.budget.essentialMonthly !== next.budget.essentialMonthly ||
-    prev.budget.lifestyleMonthly !== next.budget.lifestyleMonthly ||
+    prev.budget.discretionaryMonthly !== next.budget.discretionaryMonthly ||
     prev.extraPayment !== next.extraPayment;
 
   const errors: string[] = [];
@@ -181,6 +188,17 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
     record("removing income", error);
   }
 
+  if (addedBills.length) {
+    const { error } = await supabase
+      .from("bills")
+      .insert(addedBills.map((b) => ({ id: b.id, user_id: userId, name: b.name, amount: b.amount, cadence: b.cadence })));
+    record("adding bill", error);
+  }
+  if (removedBillIds.length) {
+    const { error } = await supabase.from("bills").delete().in("id", removedBillIds);
+    record("removing bill", error);
+  }
+
   if (clearedTx) {
     const { error } = await supabase.from("transactions").delete().eq("user_id", userId);
     record("clearing transactions", error);
@@ -205,8 +223,7 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   if (settingsChanged) {
     const { error } = await supabase.from("user_settings").upsert({
       user_id: userId,
-      essential_monthly: next.budget.essentialMonthly,
-      lifestyle_monthly: next.budget.lifestyleMonthly,
+      discretionary_monthly: next.budget.discretionaryMonthly,
       extra_payment: next.extraPayment,
       updated_at: new Date().toISOString(),
     });

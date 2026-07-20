@@ -1,5 +1,6 @@
 -- Run this once in the Supabase SQL Editor (Project -> SQL Editor -> New query -> Run).
 -- Creates the tables Debt to Zero needs and locks each row to its owning user.
+-- (For an existing database, use the numbered migration files instead of re-running this.)
 
 create table if not exists debts (
   id text primary key,
@@ -19,6 +20,15 @@ create table if not exists income_sources (
   created_at timestamptz default now()
 );
 
+create table if not exists bills (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  name text not null,
+  amount numeric not null,
+  cadence text not null,
+  created_at timestamptz default now()
+);
+
 create table if not exists transactions (
   id text primary key,
   user_id uuid not null references auth.users(id) default auth.uid(),
@@ -30,8 +40,7 @@ create table if not exists transactions (
 
 create table if not exists user_settings (
   user_id uuid primary key references auth.users(id) default auth.uid(),
-  essential_monthly numeric not null default 0,
-  lifestyle_monthly numeric not null default 0,
+  discretionary_monthly numeric not null default 0,
   extra_payment numeric not null default 0,
   updated_at timestamptz default now()
 );
@@ -48,6 +57,7 @@ create table if not exists subscriptions (
 
 alter table debts enable row level security;
 alter table income_sources enable row level security;
+alter table bills enable row level security;
 alter table transactions enable row level security;
 alter table user_settings enable row level security;
 alter table subscriptions enable row level security;
@@ -56,6 +66,9 @@ create policy "owner access" on debts
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "owner access" on income_sources
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on bills
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "owner access" on transactions

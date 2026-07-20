@@ -2,45 +2,64 @@
 
 import { useState } from "react";
 import { useAppData, genId } from "@/lib/store";
-import { IncomeSource } from "@/lib/types";
+import { Bill, Cadence, IncomeSource } from "@/lib/types";
+import {
+  totalMonthlyIncome,
+  totalMonthlyBills,
+  totalMonthlySubscriptions,
+  totalMonthlyDebtMinimums,
+  availableForDebt,
+} from "@/lib/cashflow";
+import { monthlyEquivalent } from "@/lib/recurring";
 import { formatCurrency } from "@/lib/format";
 
 const inputClass =
   "w-full rounded-md border border-black/15 bg-transparent px-3 py-2 text-sm outline-none focus:border-foreground dark:border-white/20";
 
+const CADENCES: Cadence[] = ["weekly", "monthly", "quarterly", "annual"];
+
 export default function IncomePage() {
   const { data, update, hydrated } = useAppData();
-  const [form, setForm] = useState({ name: "", monthlyAmount: "" });
+  const [incomeForm, setIncomeForm] = useState({ name: "", monthlyAmount: "" });
+  const [billForm, setBillForm] = useState({ name: "", amount: "", cadence: "monthly" as Cadence });
 
   function addIncome(e: React.FormEvent) {
     e.preventDefault();
-    const monthlyAmount = Number(form.monthlyAmount);
-    if (!form.name || isNaN(monthlyAmount)) return;
-    const source: IncomeSource = { id: genId(), name: form.name, monthlyAmount };
+    const monthlyAmount = Number(incomeForm.monthlyAmount);
+    if (!incomeForm.name || isNaN(monthlyAmount)) return;
+    const source: IncomeSource = { id: genId(), name: incomeForm.name, monthlyAmount };
     update((prev) => ({ ...prev, income: [...prev.income, source] }));
-    setForm({ name: "", monthlyAmount: "" });
+    setIncomeForm({ name: "", monthlyAmount: "" });
   }
 
   function removeIncome(id: string) {
     update((prev) => ({ ...prev, income: prev.income.filter((i) => i.id !== id) }));
   }
 
+  function addBill(e: React.FormEvent) {
+    e.preventDefault();
+    const amount = Number(billForm.amount);
+    if (!billForm.name || isNaN(amount)) return;
+    const bill: Bill = { id: genId(), name: billForm.name, amount, cadence: billForm.cadence };
+    update((prev) => ({ ...prev, bills: [...prev.bills, bill] }));
+    setBillForm({ name: "", amount: "", cadence: "monthly" });
+  }
+
+  function removeBill(id: string) {
+    update((prev) => ({ ...prev, bills: prev.bills.filter((b) => b.id !== id) }));
+  }
+
   if (!hydrated) return null;
 
-  const totalIncome = data.income.reduce((s, i) => s + i.monthlyAmount, 0);
-  const totalMinPayments = data.debts.reduce((s, d) => s + d.minPayment, 0);
-  const suggestedExtra = Math.max(
-    0,
-    totalIncome - data.budget.essentialMonthly - data.budget.lifestyleMonthly - totalMinPayments
-  );
+  const suggestedExtra = availableForDebt(data);
 
   return (
     <div className="flex flex-col gap-8">
       <div>
         <h1 className="text-2xl font-semibold">Income &amp; Budget</h1>
         <p className="mt-1 text-sm text-black/60 dark:text-white/60">
-          Set your income and how much your normal lifestyle actually costs. Whatever&apos;s left over is what
-          can go toward debt without you feeling it.
+          Set your income, your recurring bills, and a small catch-all for everyday spending. Whatever&apos;s left
+          over is what can go toward debt without you feeling it.
         </p>
       </div>
 
@@ -51,11 +70,23 @@ export default function IncomePage() {
         <form onSubmit={addIncome} className="grid grid-cols-2 gap-4 rounded-lg border border-black/10 p-4 dark:border-white/10 sm:grid-cols-4">
           <div className="col-span-2 sm:col-span-2">
             <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Source</label>
-            <input className={inputClass} placeholder="Paycheck" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <input
+              className={inputClass}
+              placeholder="Paycheck"
+              value={incomeForm.name}
+              onChange={(e) => setIncomeForm({ ...incomeForm, name: e.target.value })}
+            />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Amount / mo ($)</label>
-            <input className={inputClass} type="number" step="0.01" placeholder="4500" value={form.monthlyAmount} onChange={(e) => setForm({ ...form, monthlyAmount: e.target.value })} />
+            <input
+              className={inputClass}
+              type="number"
+              step="0.01"
+              placeholder="4500"
+              value={incomeForm.monthlyAmount}
+              onChange={(e) => setIncomeForm({ ...incomeForm, monthlyAmount: e.target.value })}
+            />
           </div>
           <div className="flex items-end">
             <button type="submit" className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background">
@@ -83,56 +114,122 @@ export default function IncomePage() {
 
       <section className="flex flex-col gap-4">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">
-          Monthly lifestyle budget
+          Recurring bills
         </h2>
-        <div className="grid grid-cols-1 gap-4 rounded-lg border border-black/10 p-4 dark:border-white/10 sm:grid-cols-2">
+        <p className="-mt-2 text-xs text-black/50 dark:text-white/50">
+          Rent/mortgage, utilities, insurance, phone, car payment — anything fixed and recurring that isn&apos;t a
+          debt you&apos;re paying down.
+        </p>
+        <form onSubmit={addBill} className="grid grid-cols-2 gap-4 rounded-lg border border-black/10 p-4 dark:border-white/10 sm:grid-cols-4">
+          <div className="col-span-2 sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Bill</label>
+            <input
+              className={inputClass}
+              placeholder="Rent"
+              value={billForm.name}
+              onChange={(e) => setBillForm({ ...billForm, name: e.target.value })}
+            />
+          </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">
-              Essential spending ($/mo)
-            </label>
-            <p className="mb-2 text-xs text-black/50 dark:text-white/50">Rent/mortgage, utilities, groceries, insurance, transportation.</p>
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Amount ($)</label>
             <input
               className={inputClass}
               type="number"
               step="0.01"
-              value={data.budget.essentialMonthly || ""}
-              onChange={(e) =>
-                update((prev) => ({ ...prev, budget: { ...prev.budget, essentialMonthly: Number(e.target.value) || 0 } }))
-              }
+              placeholder="1500"
+              value={billForm.amount}
+              onChange={(e) => setBillForm({ ...billForm, amount: e.target.value })}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">
-              Lifestyle spending ($/mo)
-            </label>
-            <p className="mb-2 text-xs text-black/50 dark:text-white/50">Dining out, entertainment, subscriptions, hobbies — the stuff you don&apos;t want to give up.</p>
-            <input
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Cadence</label>
+            <select
               className={inputClass}
-              type="number"
-              step="0.01"
-              value={data.budget.lifestyleMonthly || ""}
-              onChange={(e) =>
-                update((prev) => ({ ...prev, budget: { ...prev.budget, lifestyleMonthly: Number(e.target.value) || 0 } }))
-              }
-            />
+              value={billForm.cadence}
+              onChange={(e) => setBillForm({ ...billForm, cadence: e.target.value as Cadence })}
+            >
+              {CADENCES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
+          <div className="col-span-2 flex items-end sm:col-span-4">
+            <button type="submit" className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background">
+              Add bill
+            </button>
+          </div>
+        </form>
+
+        {data.bills.length > 0 && (
+          <ul className="divide-y divide-black/10 rounded-lg border border-black/10 dark:divide-white/10 dark:border-white/10">
+            {data.bills.map((b) => (
+              <li key={b.id} className="flex items-center justify-between px-4 py-2 text-sm">
+                <span>{b.name}</span>
+                <div className="flex items-center gap-3">
+                  <span>
+                    {formatCurrency(b.amount)} / {b.cadence}
+                  </span>
+                  <span className="text-black/50 dark:text-white/50">
+                    ({formatCurrency(monthlyEquivalent(b.amount, b.cadence))}/mo)
+                  </span>
+                  <button onClick={() => removeBill(b.id)} className="text-xs text-red-600 hover:underline dark:text-red-400">
+                    Remove
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="flex flex-col gap-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">
+          Everyday spending
+        </h2>
+        <div className="rounded-lg border border-black/10 p-4 dark:border-white/10">
+          <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">
+            Discretionary / misc ($/mo)
+          </label>
+          <p className="mb-2 text-xs text-black/50 dark:text-white/50">
+            Dining out, groceries, random purchases — a catch-all for day-to-day spending you don&apos;t want to
+            itemize. (Subscriptions are tracked separately and already counted below.)
+          </p>
+          <input
+            className={inputClass}
+            type="number"
+            step="0.01"
+            value={data.budget.discretionaryMonthly || ""}
+            onChange={(e) =>
+              update((prev) => ({ ...prev, budget: { ...prev.budget, discretionaryMonthly: Number(e.target.value) || 0 } }))
+            }
+          />
         </div>
       </section>
 
       <section className="rounded-lg border border-black/10 bg-black/5 p-4 dark:border-white/10 dark:bg-white/5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">Summary</h2>
-        <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">Cashflow summary</h2>
+        <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-black/50 dark:text-white/50">Total income</dt>
-            <dd className="text-base font-medium">{formatCurrency(totalIncome)}</dd>
+            <dd className="text-base font-medium">{formatCurrency(totalMonthlyIncome(data))}</dd>
           </div>
           <div>
-            <dt className="text-black/50 dark:text-white/50">Lifestyle budget</dt>
-            <dd className="text-base font-medium">{formatCurrency(data.budget.essentialMonthly + data.budget.lifestyleMonthly)}</dd>
+            <dt className="text-black/50 dark:text-white/50">Bills</dt>
+            <dd className="text-base font-medium">{formatCurrency(totalMonthlyBills(data))}</dd>
+          </div>
+          <div>
+            <dt className="text-black/50 dark:text-white/50">Subscriptions</dt>
+            <dd className="text-base font-medium">{formatCurrency(totalMonthlySubscriptions(data))}</dd>
+          </div>
+          <div>
+            <dt className="text-black/50 dark:text-white/50">Discretionary</dt>
+            <dd className="text-base font-medium">{formatCurrency(data.budget.discretionaryMonthly)}</dd>
           </div>
           <div>
             <dt className="text-black/50 dark:text-white/50">Debt minimums</dt>
-            <dd className="text-base font-medium">{formatCurrency(totalMinPayments)}</dd>
+            <dd className="text-base font-medium">{formatCurrency(totalMonthlyDebtMinimums(data))}</dd>
           </div>
           <div>
             <dt className="text-black/50 dark:text-white/50">Available to accelerate payoff</dt>
