@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { useAppData } from "@/lib/store";
 import { simulatePayoff } from "@/lib/payoff";
+import { detectSubscriptions, monthlyEquivalent } from "@/lib/subscriptions";
 import { formatCurrency, formatMonths } from "@/lib/format";
 
 export default function Dashboard() {
@@ -14,10 +15,17 @@ export default function Dashboard() {
     [data.debts, data.extraPayment]
   );
 
+  const untrackedCount = useMemo(() => {
+    const detected = detectSubscriptions(data.transactions);
+    const trackedNames = new Set(data.subscriptions.map((s) => s.name.toLowerCase()));
+    return detected.filter((d) => !trackedNames.has(d.name.toLowerCase())).length;
+  }, [data.transactions, data.subscriptions]);
+
   if (!hydrated) return null;
 
   const totalDebt = data.debts.reduce((s, d) => s + d.balance, 0);
   const totalIncome = data.income.reduce((s, i) => s + i.monthlyAmount, 0);
+  const totalSubscriptions = data.subscriptions.reduce((s, sub) => s + monthlyEquivalent(sub.amount, sub.cadence), 0);
   const hasDebts = data.debts.length > 0;
   const hasIncome = data.income.length > 0;
 
@@ -30,7 +38,7 @@ export default function Dashboard() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <StatCard label="Total debt" value={formatCurrency(totalDebt)} />
         <StatCard label="Monthly income" value={formatCurrency(totalIncome)} />
         <StatCard label="Extra toward debt" value={formatCurrency(data.extraPayment) + "/mo"} />
@@ -38,7 +46,17 @@ export default function Dashboard() {
           label="Debt-free in"
           value={hasDebts && avalanche.feasible ? formatMonths(avalanche.months) : "—"}
         />
+        <StatCard label="Subscriptions" value={formatCurrency(totalSubscriptions) + "/mo"} />
       </div>
+
+      {untrackedCount > 0 && (
+        <Link
+          href="/subscriptions"
+          className="rounded-lg border border-dashed border-black/20 p-4 text-sm underline dark:border-white/20"
+        >
+          {untrackedCount} potential subscription{untrackedCount === 1 ? "" : "s"} found in your transactions →
+        </Link>
+      )}
 
       {(!hasDebts || !hasIncome) && (
         <section className="rounded-lg border border-dashed border-black/20 p-5 dark:border-white/20">

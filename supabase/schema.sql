@@ -36,10 +36,21 @@ create table if not exists user_settings (
   updated_at timestamptz default now()
 );
 
+create table if not exists subscriptions (
+  id text primary key,
+  user_id uuid not null references auth.users(id) default auth.uid(),
+  name text not null,
+  amount numeric not null,
+  cadence text not null,
+  last_charge_date date not null,
+  created_at timestamptz default now()
+);
+
 alter table debts enable row level security;
 alter table income_sources enable row level security;
 alter table transactions enable row level security;
 alter table user_settings enable row level security;
+alter table subscriptions enable row level security;
 
 create policy "owner access" on debts
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -51,4 +62,7 @@ create policy "owner access" on transactions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "owner access" on user_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "owner access" on subscriptions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

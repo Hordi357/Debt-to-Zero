@@ -26,11 +26,22 @@ export type Transaction = {
 
 export type PayoffStrategy = "avalanche" | "snowball";
 
+export type SubscriptionCadence = "weekly" | "monthly" | "quarterly" | "annual";
+
+export type Subscription = {
+  id: string;
+  name: string;
+  amount: number;
+  cadence: SubscriptionCadence;
+  lastChargeDate: string; // ISO date
+};
+
 export type AppData = {
   debts: Debt[];
   income: IncomeSource[];
   budget: Budget;
   transactions: Transaction[];
+  subscriptions: Subscription[];
   extraPayment: number; // additional amount beyond minimums the user wants to put toward debt each month
 };
 
@@ -39,5 +50,6 @@ export const emptyAppData: AppData = {
   income: [],
   budget: { essentialMonthly: 0, lifestyleMonthly: 0 },
   transactions: [],
+  subscriptions: [],
   extraPayment: 0,
 };

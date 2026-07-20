@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { useAuth } from "./auth-context";
-import { AppData, emptyAppData, Debt, IncomeSource, Transaction } from "./types";
+import { AppData, emptyAppData, Debt, IncomeSource, Subscription, SubscriptionCadence, Transaction } from "./types";
 
 export function genId() {
   return Math.random().toString(36).slice(2, 10);
@@ -31,10 +31,18 @@ type DebtRow = { id: string; name: string; balance: number; apr: number; min_pay
 type IncomeRow = { id: string; name: string; monthly_amount: number };
 type TransactionRow = { id: string; date: string; description: string; amount: number };
 type SettingsRow = { essential_monthly: number; lifestyle_monthly: number; extra_payment: number };
+type SubscriptionRow = { id: string; name: string; amount: number; cadence: string; last_charge_date: string };
 
 const mapDebt = (r: DebtRow): Debt => ({ id: r.id, name: r.name, balance: Number(r.balance), apr: Number(r.apr), minPayment: Number(r.min_payment) });
 const mapIncome = (r: IncomeRow): IncomeSource => ({ id: r.id, name: r.name, monthlyAmount: Number(r.monthly_amount) });
 const mapTransaction = (r: TransactionRow): Transaction => ({ id: r.id, date: r.date, description: r.description, amount: Number(r.amount) });
+const mapSubscription = (r: SubscriptionRow): Subscription => ({
+  id: r.id,
+  name: r.name,
+  amount: Number(r.amount),
+  cadence: r.cadence as SubscriptionCadence,
+  lastChargeDate: r.last_charge_date,
+});
 
 /**
  * Supabase-backed app data store, scoped to the signed-in user via RLS.
@@ -66,16 +74,17 @@ export function useAppData() {
 
       setHydrated(false);
 
-      const [debtsRes, incomeRes, txRes, settingsRes] = await Promise.all([
+      const [debtsRes, incomeRes, txRes, settingsRes, subsRes] = await Promise.all([
         supabase.from("debts").select("*").order("created_at"),
         supabase.from("income_sources").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("date"),
         supabase.from("user_settings").select("*").maybeSingle(),
+        supabase.from("subscriptions").select("*").order("created_at"),
       ]);
 
       if (cancelled) return;
 
-      const firstError = debtsRes.error || incomeRes.error || txRes.error || settingsRes.error;
+      const firstError = debtsRes.error || incomeRes.error || txRes.error || settingsRes.error || subsRes.error;
       if (firstError) {
         setSyncError(
           `Couldn't load your data (${firstError.message}). Have you run supabase/schema.sql in the Supabase SQL Editor yet?`
@@ -87,6 +96,7 @@ export function useAppData() {
         debts: ((debtsRes.data as DebtRow[]) ?? []).map(mapDebt),
         income: ((incomeRes.data as IncomeRow[]) ?? []).map(mapIncome),
         transactions: ((txRes.data as TransactionRow[]) ?? []).map(mapTransaction),
+        subscriptions: ((subsRes.data as SubscriptionRow[]) ?? []).map(mapSubscription),
         budget: {
           essentialMonthly: Number(settings?.essential_monthly ?? 0),
           lifestyleMonthly: Number(settings?.lifestyle_monthly ?? 0),
@@ -134,6 +144,11 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   const addedTx = next.transactions.filter((t) => !prevTxIds.has(t.id));
   const clearedTx = next.transactions.length === 0 && prev.transactions.length > 0;
 
+  const prevSubIds = new Set(prev.subscriptions.map((s) => s.id));
+  const nextSubIds = new Set(next.subscriptions.map((s) => s.id));
+  const addedSubs = next.subscriptions.filter((s) => !prevSubIds.has(s.id));
+  const removedSubIds = prev.subscriptions.filter((s) => !nextSubIds.has(s.id)).map((s) => s.id);
+
   const settingsChanged =
     prev.budget.essentialMonthly !== next.budget.essentialMonthly ||
     prev.budget.lifestyleMonthly !== next.budget.lifestyleMonthly ||
@@ -174,6 +189,17 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
       .from("transactions")
       .insert(addedTx.map((t) => ({ id: t.id, user_id: userId, date: t.date, description: t.description, amount: t.amount })));
     record("importing transactions", error);
+  }
+
+  if (addedSubs.length) {
+    const { error } = await supabase
+      .from("subscriptions")
+      .insert(addedSubs.map((s) => ({ id: s.id, user_id: userId, name: s.name, amount: s.amount, cadence: s.cadence, last_charge_date: s.lastChargeDate })));
+    record("adding subscription", error);
+  }
+  if (removedSubIds.length) {
+    const { error } = await supabase.from("subscriptions").delete().in("id", removedSubIds);
+    record("removing subscription", error);
   }
 
   if (settingsChanged) {
