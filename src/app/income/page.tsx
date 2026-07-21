@@ -50,6 +50,13 @@ export default function IncomePage() {
     update((prev) => ({ ...prev, bills: prev.bills.filter((b) => b.id !== id) }));
   }
 
+  function updateBill(id: string, patch: Partial<Pick<Bill, "amount" | "cadence">>) {
+    update((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
+  }
+
   if (!hydrated) return null;
 
   const suggestedExtra = availableForDebt(data);
@@ -119,7 +126,8 @@ export default function IncomePage() {
         </h2>
         <p className="-mt-2 text-xs text-black/50 dark:text-white/50">
           Rent/mortgage, utilities, insurance, phone, car payment — anything fixed and recurring that isn&apos;t a
-          debt you&apos;re paying down.
+          debt you&apos;re paying down. Amounts that change month to month (like electric or gas) can be edited
+          directly whenever a new bill comes in.
         </p>
         <form onSubmit={addBill} className="grid grid-cols-2 gap-4 rounded-lg border border-black/10 p-4 dark:border-white/10 sm:grid-cols-4">
           <div className="col-span-2 sm:col-span-2">
@@ -166,20 +174,7 @@ export default function IncomePage() {
         {data.bills.length > 0 && (
           <ul className="divide-y divide-black/10 rounded-lg border border-black/10 dark:divide-white/10 dark:border-white/10">
             {data.bills.map((b) => (
-              <li key={b.id} className="flex items-center justify-between px-4 py-2 text-sm">
-                <span>{b.name}</span>
-                <div className="flex items-center gap-3">
-                  <span>
-                    {formatCurrency(b.amount)} / {b.cadence}
-                  </span>
-                  <span className="text-black/50 dark:text-white/50">
-                    ({formatCurrency(monthlyEquivalent(b.amount, b.cadence))}/mo)
-                  </span>
-                  <button onClick={() => removeBill(b.id)} className="text-xs text-red-600 hover:underline dark:text-red-400">
-                    Remove
-                  </button>
-                </div>
-              </li>
+              <BillRow key={b.id} bill={b} onUpdate={updateBill} onRemove={removeBill} />
             ))}
           </ul>
         )}
@@ -249,5 +244,63 @@ export default function IncomePage() {
         </button>
       </section>
     </div>
+  );
+}
+
+function BillRow({
+  bill,
+  onUpdate,
+  onRemove,
+}: {
+  bill: Bill;
+  onUpdate: (id: string, patch: Partial<Pick<Bill, "amount" | "cadence">>) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [draftAmount, setDraftAmount] = useState(String(bill.amount));
+
+  function commitAmount() {
+    const parsed = Number(draftAmount);
+    if (!isNaN(parsed) && parsed !== bill.amount) {
+      onUpdate(bill.id, { amount: parsed });
+    } else {
+      setDraftAmount(String(bill.amount));
+    }
+  }
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+      <span>{bill.name}</span>
+      <div className="flex items-center gap-2">
+        <span className="text-black/50 dark:text-white/50">$</span>
+        <input
+          className="w-24 rounded-md border border-black/15 bg-transparent px-2 py-1 text-sm outline-none focus:border-foreground dark:border-white/20"
+          type="number"
+          step="0.01"
+          value={draftAmount}
+          onChange={(e) => setDraftAmount(e.target.value)}
+          onBlur={commitAmount}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+        />
+        <select
+          className="rounded-md border border-black/15 bg-transparent px-2 py-1 text-sm outline-none focus:border-foreground dark:border-white/20"
+          value={bill.cadence}
+          onChange={(e) => onUpdate(bill.id, { cadence: e.target.value as Cadence })}
+        >
+          {CADENCES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <span className="text-black/50 dark:text-white/50">
+          ({formatCurrency(monthlyEquivalent(bill.amount, bill.cadence))}/mo)
+        </span>
+        <button onClick={() => onRemove(bill.id)} className="text-xs text-red-600 hover:underline dark:text-red-400">
+          Remove
+        </button>
+      </div>
+    </li>
   );
 }

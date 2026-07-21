@@ -162,10 +162,15 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   const addedIncome = next.income.filter((i) => !prevIncomeIds.has(i.id));
   const removedIncomeIds = prev.income.filter((i) => !nextIncomeIds.has(i.id)).map((i) => i.id);
 
-  const prevBillIds = new Set(prev.bills.map((b) => b.id));
+  const prevBillsById = new Map(prev.bills.map((b) => [b.id, b]));
   const nextBillIds = new Set(next.bills.map((b) => b.id));
-  const addedBills = next.bills.filter((b) => !prevBillIds.has(b.id));
+  const addedBills = next.bills.filter((b) => !prevBillsById.has(b.id));
   const removedBillIds = prev.bills.filter((b) => !nextBillIds.has(b.id)).map((b) => b.id);
+  const changedBills = next.bills.filter((b) => {
+    const p = prevBillsById.get(b.id);
+    if (!p) return false;
+    return p.name !== b.name || p.amount !== b.amount || p.cadence !== b.cadence;
+  });
 
   const prevTxIds = new Set(prev.transactions.map((t) => t.id));
   const addedTx = next.transactions.filter((t) => !prevTxIds.has(t.id));
@@ -232,6 +237,13 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   if (removedBillIds.length) {
     const { error } = await supabase.from("bills").delete().in("id", removedBillIds);
     record("removing bill", error);
+  }
+  if (changedBills.length) {
+    const results = await Promise.all(
+      changedBills.map((b) => supabase.from("bills").update({ name: b.name, amount: b.amount, cadence: b.cadence }).eq("id", b.id))
+    );
+    const updateError = results.find((r) => r.error)?.error ?? null;
+    record("updating bill", updateError);
   }
 
   if (clearedTx) {
