@@ -1,9 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { useAppData } from "@/lib/store";
 import { parseBankCsv, CsvParseResult } from "@/lib/csv";
+import { categorizeSpending, SpendingCategory } from "@/lib/categorize";
 import { formatCurrency } from "@/lib/format";
+
+const CATEGORY_COLORS: Record<SpendingCategory, string> = {
+  Groceries: "#16a34a",
+  Dining: "#f97316",
+  Transport: "#2563eb",
+  Utilities: "#eab308",
+  Entertainment: "#a855f7",
+  Shopping: "#ec4899",
+  Health: "#06b6d4",
+  Other: "#6b7280",
+};
+
+const DISCRETIONARY_CATEGORIES = new Set<SpendingCategory>(["Dining", "Entertainment", "Shopping"]);
 
 export default function ImportPage() {
   const { data, update, hydrated } = useAppData();
@@ -42,11 +57,17 @@ export default function ImportPage() {
     update((prev) => ({ ...prev, transactions: [] }));
   }
 
+  const categoryTotals = useMemo(() => categorizeSpending(data.transactions), [data.transactions]);
+
   if (!hydrated) return null;
 
   const totalOut = data.transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
   const monthsSpanned = new Set(data.transactions.map((t) => t.date.slice(0, 7))).size || 1;
   const avgMonthlySpend = Math.abs(totalOut) / monthsSpanned;
+
+  const suggestedDiscretionary = categoryTotals
+    .filter((c) => DISCRETIONARY_CATEGORIES.has(c.category))
+    .reduce((s, c) => s + c.avgMonthly, 0);
 
   return (
     <div className="flex flex-col gap-8">
@@ -124,9 +145,49 @@ export default function ImportPage() {
             </div>
           </dl>
           <p className="mt-3 text-xs text-black/50 dark:text-white/50">
-            Use this average monthly spend as a sanity check against the lifestyle budget you enter on the
-            Income &amp; Budget page.
+            Use this average monthly spend as a sanity check against the budget you enter on the Income &amp;
+            Budget page.
           </p>
+        </section>
+      )}
+
+      {categoryTotals.length > 0 && (
+        <section className="flex flex-col gap-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">
+            Spending by category
+          </h2>
+          <p className="-mt-2 text-xs text-black/50 dark:text-white/50">
+            Roughly categorized from your imported transactions — a real picture of where money goes, instead of
+            a guess.
+          </p>
+          <div className="h-72 rounded-lg border border-black/10 p-4 dark:border-white/10">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={categoryTotals} layout="vertical" margin={{ top: 5, right: 20, left: 10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.2} horizontal={false} />
+                <XAxis type="number" tickFormatter={(v) => formatCurrency(v)} fontSize={12} />
+                <YAxis type="category" dataKey="category" width={90} fontSize={12} />
+                <Tooltip formatter={(v) => formatCurrency(Number(v))} labelFormatter={(c) => c} />
+                <Bar dataKey="avgMonthly" name="Avg. monthly" radius={[0, 4, 4, 0]}>
+                  {categoryTotals.map((c) => (
+                    <Cell key={c.category} fill={CATEGORY_COLORS[c.category]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="rounded-lg border border-black/10 bg-black/5 p-4 dark:border-white/10 dark:bg-white/5">
+            <p className="text-sm">
+              Dining, Entertainment, and Shopping average{" "}
+              <span className="font-medium">{formatCurrency(suggestedDiscretionary)}/mo</span> — a real,
+              data-backed number for your Discretionary budget instead of a guess.
+            </p>
+            <button
+              onClick={() => update((prev) => ({ ...prev, budget: { ...prev.budget, discretionaryMonthly: suggestedDiscretionary } }))}
+              className="mt-3 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background"
+            >
+              Use {formatCurrency(suggestedDiscretionary)}/mo as my Discretionary budget →
+            </button>
+          </div>
         </section>
       )}
     </div>

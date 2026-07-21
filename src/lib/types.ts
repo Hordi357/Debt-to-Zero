@@ -51,6 +51,26 @@ export type SavingsGoal = {
   targetDate?: string; // optional ISO date, e.g. departure date
 };
 
+export type DebtPayment = {
+  id: string;
+  debtId: string;
+  date: string; // ISO date
+  amount: number;
+};
+
+export type BalanceSnapshot = {
+  id: string;
+  date: string; // ISO date
+  totalBalance: number;
+};
+
+export type LumpSum = {
+  id: string;
+  name: string; // e.g. "Tax refund", "Bonus"
+  amount: number;
+  date: string; // ISO date the lump sum lands / gets applied
+};
+
 export type AppData = {
   debts: Debt[];
   income: IncomeSource[];
@@ -59,6 +79,9 @@ export type AppData = {
   transactions: Transaction[];
   subscriptions: Subscription[];
   savingsGoals: SavingsGoal[];
+  debtPayments: DebtPayment[];
+  balanceSnapshots: BalanceSnapshot[];
+  lumpSums: LumpSum[];
   extraPayment: number; // additional amount beyond minimums the user wants to put toward debt each month
 };
 
@@ -70,5 +93,8 @@ export const emptyAppData: AppData = {
   transactions: [],
   subscriptions: [],
   savingsGoals: [],
+  debtPayments: [],
+  balanceSnapshots: [],
+  lumpSums: [],
   extraPayment: 0,
 };

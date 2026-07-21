@@ -1,4 +1,4 @@
-import { Debt, PayoffStrategy } from "./types";
+import { Debt, LumpSum, PayoffStrategy } from "./types";
 
 export type MonthSnapshot = {
   month: number;
@@ -25,10 +25,19 @@ function orderDebts(debts: Debt[], strategy: PayoffStrategy): Debt[] {
   return copy.sort((a, b) => a.balance - b.balance);
 }
 
+/** Number of whole calendar months from today until `dateStr`, floored at 1 (the first simulated month). */
+function monthOffsetFromToday(dateStr: string): number {
+  const today = new Date();
+  const target = new Date(dateStr);
+  const months = (target.getFullYear() - today.getFullYear()) * 12 + (target.getMonth() - today.getMonth());
+  return Math.max(1, months);
+}
+
 export function simulatePayoff(
   debts: Debt[],
   extraPayment: number,
-  strategy: PayoffStrategy
+  strategy: PayoffStrategy,
+  lumpSums: LumpSum[] = []
 ): PayoffResult {
   const working = orderDebts(debts, strategy).map((d) => ({ ...d }));
 
@@ -43,6 +52,12 @@ export function simulatePayoff(
     };
   }
 
+  const lumpByMonth = new Map<number, number>();
+  for (const lump of lumpSums) {
+    const m = monthOffsetFromToday(lump.date);
+    lumpByMonth.set(m, (lumpByMonth.get(m) ?? 0) + lump.amount);
+  }
+
   const schedule: MonthSnapshot[] = [];
   const payoffOrder: string[] = [];
   let totalInterestPaid = 0;
@@ -51,7 +66,6 @@ export function simulatePayoff(
 
   while (working.some((d) => d.balance > 0.005) && month < MAX_MONTHS) {
     month++;
-    let availableExtra = extraPool;
 
     for (const debt of working) {
       if (debt.balance <= 0) continue;
@@ -66,6 +80,8 @@ export function simulatePayoff(
       const payment = Math.min(debt.minPayment, debt.balance);
       debt.balance -= payment;
     }
+
+    let availableExtra = extraPool + (lumpByMonth.get(month) ?? 0);
 
     for (const debt of working) {
       if (debt.balance <= 0.005 || availableExtra <= 0) continue;
@@ -99,9 +115,9 @@ export function simulatePayoff(
   };
 }
 
-export function compareStrategies(debts: Debt[], extraPayment: number) {
+export function compareStrategies(debts: Debt[], extraPayment: number, lumpSums: LumpSum[] = []) {
   return {
-    avalanche: simulatePayoff(debts, extraPayment, "avalanche"),
-    snowball: simulatePayoff(debts, extraPayment, "snowball"),
+    avalanche: simulatePayoff(debts, extraPayment, "avalanche", lumpSums),
+    snowball: simulatePayoff(debts, extraPayment, "snowball", lumpSums),
   };
 }

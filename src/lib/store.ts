@@ -3,7 +3,20 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { supabase } from "./supabase";
 import { useAuth } from "./auth-context";
-import { AppData, emptyAppData, Bill, Cadence, Debt, IncomeSource, SavingsGoal, Subscription, Transaction } from "./types";
+import {
+  AppData,
+  emptyAppData,
+  BalanceSnapshot,
+  Bill,
+  Cadence,
+  Debt,
+  DebtPayment,
+  IncomeSource,
+  LumpSum,
+  SavingsGoal,
+  Subscription,
+  Transaction,
+} from "./types";
 
 export function genId() {
   return Math.random().toString(36).slice(2, 10);
@@ -41,6 +54,9 @@ type SavingsGoalRow = {
   monthly_contribution: number;
   target_date: string | null;
 };
+type DebtPaymentRow = { id: string; debt_id: string; date: string; amount: number };
+type BalanceSnapshotRow = { id: string; date: string; total_balance: number };
+type LumpSumRow = { id: string; name: string; amount: number; date: string };
 
 const mapDebt = (r: DebtRow): Debt => ({ id: r.id, name: r.name, balance: Number(r.balance), apr: Number(r.apr), minPayment: Number(r.min_payment) });
 const mapIncome = (r: IncomeRow): IncomeSource => ({ id: r.id, name: r.name, monthlyAmount: Number(r.monthly_amount) });
@@ -61,6 +77,33 @@ const mapSavingsGoal = (r: SavingsGoalRow): SavingsGoal => ({
   monthlyContribution: Number(r.monthly_contribution),
   targetDate: r.target_date ?? undefined,
 });
+const mapDebtPayment = (r: DebtPaymentRow): DebtPayment => ({ id: r.id, debtId: r.debt_id, date: r.date, amount: Number(r.amount) });
+const mapBalanceSnapshot = (r: BalanceSnapshotRow): BalanceSnapshot => ({ id: r.id, date: r.date, totalBalance: Number(r.total_balance) });
+const mapLumpSum = (r: LumpSumRow): LumpSum => ({ id: r.id, name: r.name, amount: Number(r.amount), date: r.date });
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Applies a snapshot of today's total debt balance whenever it changed,
+ * collapsing multiple edits on the same day into a single snapshot. This is
+ * what powers "actual vs. plan" progress tracking.
+ */
+function withAutoSnapshot(prev: AppData, next: AppData): AppData {
+  const prevTotal = prev.debts.reduce((s, d) => s + d.balance, 0);
+  const nextTotal = next.debts.reduce((s, d) => s + d.balance, 0);
+  if (prevTotal === nextTotal) return next;
+
+  const today = todayIso();
+  const existingIndex = next.balanceSnapshots.findIndex((s) => s.date === today);
+  const balanceSnapshots =
+    existingIndex >= 0
+      ? next.balanceSnapshots.map((s, i) => (i === existingIndex ? { ...s, totalBalance: nextTotal } : s))
+      : [...next.balanceSnapshots, { id: genId(), date: today, totalBalance: nextTotal }];
+
+  return { ...next, balanceSnapshots };
+}
 
 /**
  * Supabase-backed app data store, scoped to the signed-in user via RLS.
@@ -92,20 +135,33 @@ export function useAppData() {
 
       setHydrated(false);
 
-      const [debtsRes, incomeRes, billsRes, txRes, settingsRes, subsRes, goalsRes] = await Promise.all([
-        supabase.from("debts").select("*").order("created_at"),
-        supabase.from("income_sources").select("*").order("created_at"),
-        supabase.from("bills").select("*").order("created_at"),
-        supabase.from("transactions").select("*").order("date"),
-        supabase.from("user_settings").select("*").maybeSingle(),
-        supabase.from("subscriptions").select("*").order("created_at"),
-        supabase.from("savings_goals").select("*").order("created_at"),
-      ]);
+      const [debtsRes, incomeRes, billsRes, txRes, settingsRes, subsRes, goalsRes, paymentsRes, snapshotsRes, lumpsRes] =
+        await Promise.all([
+          supabase.from("debts").select("*").order("created_at"),
+          supabase.from("income_sources").select("*").order("created_at"),
+          supabase.from("bills").select("*").order("created_at"),
+          supabase.from("transactions").select("*").order("date"),
+          supabase.from("user_settings").select("*").maybeSingle(),
+          supabase.from("subscriptions").select("*").order("created_at"),
+          supabase.from("savings_goals").select("*").order("created_at"),
+          supabase.from("debt_payments").select("*").order("date"),
+          supabase.from("balance_snapshots").select("*").order("date"),
+          supabase.from("lump_sums").select("*").order("date"),
+        ]);
 
       if (cancelled) return;
 
       const firstError =
-        debtsRes.error || incomeRes.error || billsRes.error || txRes.error || settingsRes.error || subsRes.error || goalsRes.error;
+        debtsRes.error ||
+        incomeRes.error ||
+        billsRes.error ||
+        txRes.error ||
+        settingsRes.error ||
+        subsRes.error ||
+        goalsRes.error ||
+        paymentsRes.error ||
+        snapshotsRes.error ||
+        lumpsRes.error;
       if (firstError) {
         setSyncError(
           `Couldn't load your data (${firstError.message}). Have you run the latest supabase migration in the Supabase SQL Editor yet?`
@@ -120,6 +176,9 @@ export function useAppData() {
         transactions: ((txRes.data as TransactionRow[]) ?? []).map(mapTransaction),
         subscriptions: ((subsRes.data as SubscriptionRow[]) ?? []).map(mapSubscription),
         savingsGoals: ((goalsRes.data as SavingsGoalRow[]) ?? []).map(mapSavingsGoal),
+        debtPayments: ((paymentsRes.data as DebtPaymentRow[]) ?? []).map(mapDebtPayment),
+        balanceSnapshots: ((snapshotsRes.data as BalanceSnapshotRow[]) ?? []).map(mapBalanceSnapshot),
+        lumpSums: ((lumpsRes.data as LumpSumRow[]) ?? []).map(mapLumpSum),
         budget: {
           discretionaryMonthly: Number(settings?.discretionary_monthly ?? 0),
         },
@@ -140,7 +199,7 @@ export function useAppData() {
       // — syncing to Supabase — only runs once per call, even under Strict Mode's
       // double-invocation of state updater functions.
       const prev = dataRef.current;
-      const next = updater(prev);
+      const next = withAutoSnapshot(prev, updater(prev));
       dataRef.current = next;
       setData(next);
       syncChanges(user.id, prev, next);
@@ -152,10 +211,15 @@ export function useAppData() {
 }
 
 async function syncChanges(userId: string, prev: AppData, next: AppData) {
-  const prevDebtIds = new Set(prev.debts.map((d) => d.id));
+  const prevDebtsById = new Map(prev.debts.map((d) => [d.id, d]));
   const nextDebtIds = new Set(next.debts.map((d) => d.id));
-  const addedDebts = next.debts.filter((d) => !prevDebtIds.has(d.id));
+  const addedDebts = next.debts.filter((d) => !prevDebtsById.has(d.id));
   const removedDebtIds = prev.debts.filter((d) => !nextDebtIds.has(d.id)).map((d) => d.id);
+  const changedDebts = next.debts.filter((d) => {
+    const p = prevDebtsById.get(d.id);
+    if (!p) return false;
+    return p.name !== d.name || p.balance !== d.balance || p.apr !== d.apr || p.minPayment !== d.minPayment;
+  });
 
   const prevIncomeIds = new Set(prev.income.map((i) => i.id));
   const nextIncomeIds = new Set(next.income.map((i) => i.id));
@@ -197,6 +261,25 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
     );
   });
 
+  const prevPaymentIds = new Set(prev.debtPayments.map((p) => p.id));
+  const nextPaymentIds = new Set(next.debtPayments.map((p) => p.id));
+  const addedPayments = next.debtPayments.filter((p) => !prevPaymentIds.has(p.id));
+  const removedPaymentIds = prev.debtPayments.filter((p) => !nextPaymentIds.has(p.id)).map((p) => p.id);
+
+  const prevSnapshotsById = new Map(prev.balanceSnapshots.map((s) => [s.id, s]));
+  const nextSnapshotIds = new Set(next.balanceSnapshots.map((s) => s.id));
+  const addedSnapshots = next.balanceSnapshots.filter((s) => !prevSnapshotsById.has(s.id));
+  const removedSnapshotIds = prev.balanceSnapshots.filter((s) => !nextSnapshotIds.has(s.id)).map((s) => s.id);
+  const changedSnapshots = next.balanceSnapshots.filter((s) => {
+    const p = prevSnapshotsById.get(s.id);
+    return p && p.totalBalance !== s.totalBalance;
+  });
+
+  const prevLumpIds = new Set(prev.lumpSums.map((l) => l.id));
+  const nextLumpIds = new Set(next.lumpSums.map((l) => l.id));
+  const addedLumps = next.lumpSums.filter((l) => !prevLumpIds.has(l.id));
+  const removedLumpIds = prev.lumpSums.filter((l) => !nextLumpIds.has(l.id)).map((l) => l.id);
+
   const settingsChanged =
     prev.budget.discretionaryMonthly !== next.budget.discretionaryMonthly ||
     prev.extraPayment !== next.extraPayment;
@@ -215,6 +298,15 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
   if (removedDebtIds.length) {
     const { error } = await supabase.from("debts").delete().in("id", removedDebtIds);
     record("removing debt", error);
+  }
+  if (changedDebts.length) {
+    const results = await Promise.all(
+      changedDebts.map((d) =>
+        supabase.from("debts").update({ name: d.name, balance: d.balance, apr: d.apr, min_payment: d.minPayment }).eq("id", d.id)
+      )
+    );
+    const updateError = results.find((r) => r.error)?.error ?? null;
+    record("updating debt", updateError);
   }
 
   if (addedIncome.length) {
@@ -302,6 +394,46 @@ async function syncChanges(userId: string, prev: AppData, next: AppData) {
     );
     const updateError = results.find((r) => r.error)?.error ?? null;
     record("updating savings goal", updateError);
+  }
+
+  if (addedPayments.length) {
+    const { error } = await supabase
+      .from("debt_payments")
+      .insert(addedPayments.map((p) => ({ id: p.id, user_id: userId, debt_id: p.debtId, date: p.date, amount: p.amount })));
+    record("logging payment", error);
+  }
+  if (removedPaymentIds.length) {
+    const { error } = await supabase.from("debt_payments").delete().in("id", removedPaymentIds);
+    record("removing payment", error);
+  }
+
+  if (addedSnapshots.length) {
+    const { error } = await supabase
+      .from("balance_snapshots")
+      .insert(addedSnapshots.map((s) => ({ id: s.id, user_id: userId, date: s.date, total_balance: s.totalBalance })));
+    record("recording balance snapshot", error);
+  }
+  if (removedSnapshotIds.length) {
+    const { error } = await supabase.from("balance_snapshots").delete().in("id", removedSnapshotIds);
+    record("removing balance snapshot", error);
+  }
+  if (changedSnapshots.length) {
+    const results = await Promise.all(
+      changedSnapshots.map((s) => supabase.from("balance_snapshots").update({ total_balance: s.totalBalance }).eq("id", s.id))
+    );
+    const updateError = results.find((r) => r.error)?.error ?? null;
+    record("updating balance snapshot", updateError);
+  }
+
+  if (addedLumps.length) {
+    const { error } = await supabase
+      .from("lump_sums")
+      .insert(addedLumps.map((l) => ({ id: l.id, user_id: userId, name: l.name, amount: l.amount, date: l.date })));
+    record("adding lump sum", error);
+  }
+  if (removedLumpIds.length) {
+    const { error } = await supabase.from("lump_sums").delete().in("id", removedLumpIds);
+    record("removing lump sum", error);
   }
 
   if (settingsChanged) {

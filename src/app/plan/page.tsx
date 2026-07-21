@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
-import { useAppData } from "@/lib/store";
+import { useAppData, genId } from "@/lib/store";
 import { compareStrategies } from "@/lib/payoff";
+import { computeActualPace } from "@/lib/progress";
+import { LumpSum } from "@/lib/types";
 import { formatCurrency, formatMonths } from "@/lib/format";
 
 const inputClass =
@@ -11,8 +13,12 @@ const inputClass =
 
 export default function PlanPage() {
   const { data, update, hydrated } = useAppData();
+  const [lumpForm, setLumpForm] = useState({ name: "", amount: "", date: "" });
 
-  const results = useMemo(() => compareStrategies(data.debts, data.extraPayment), [data.debts, data.extraPayment]);
+  const results = useMemo(
+    () => compareStrategies(data.debts, data.extraPayment, data.lumpSums),
+    [data.debts, data.extraPayment, data.lumpSums]
+  );
 
   const chartData = useMemo(() => {
     const maxMonths = Math.max(results.avalanche.schedule.length, results.snowball.schedule.length);
@@ -26,6 +32,29 @@ export default function PlanPage() {
     }
     return rows;
   }, [results]);
+
+  const pace = useMemo(() => computeActualPace(data.balanceSnapshots), [data.balanceSnapshots]);
+
+  const progressChartData = useMemo(
+    () =>
+      [...data.balanceSnapshots]
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .map((s) => ({ date: s.date, balance: s.totalBalance })),
+    [data.balanceSnapshots]
+  );
+
+  function addLumpSum(e: React.FormEvent) {
+    e.preventDefault();
+    const amount = Number(lumpForm.amount);
+    if (!lumpForm.name || !lumpForm.date || isNaN(amount)) return;
+    const lump: LumpSum = { id: genId(), name: lumpForm.name, amount, date: lumpForm.date };
+    update((prev) => ({ ...prev, lumpSums: [...prev.lumpSums, lump] }));
+    setLumpForm({ name: "", amount: "", date: "" });
+  }
+
+  function removeLumpSum(id: string) {
+    update((prev) => ({ ...prev, lumpSums: prev.lumpSums.filter((l) => l.id !== id) }));
+  }
 
   if (!hydrated) return null;
 
@@ -71,6 +100,69 @@ export default function PlanPage() {
         </p>
       </div>
 
+      <section className="flex flex-col gap-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">
+          One-time lump sums
+        </h2>
+        <p className="-mt-2 text-xs text-black/50 dark:text-white/50">
+          Tax refund, work bonus, side income — a one-time payment applied in full toward debt the month it lands.
+        </p>
+        <form onSubmit={addLumpSum} className="grid grid-cols-2 gap-4 rounded-lg border border-black/10 p-4 dark:border-white/10 sm:grid-cols-4">
+          <div className="col-span-2">
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Source</label>
+            <input
+              className={inputClass}
+              placeholder="Tax refund"
+              value={lumpForm.name}
+              onChange={(e) => setLumpForm({ ...lumpForm, name: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Amount ($)</label>
+            <input
+              className={inputClass}
+              type="number"
+              step="0.01"
+              placeholder="2000"
+              value={lumpForm.amount}
+              onChange={(e) => setLumpForm({ ...lumpForm, amount: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-black/60 dark:text-white/60">Date</label>
+            <input
+              className={inputClass}
+              type="date"
+              value={lumpForm.date}
+              onChange={(e) => setLumpForm({ ...lumpForm, date: e.target.value })}
+            />
+          </div>
+          <div className="col-span-2 flex items-end sm:col-span-4">
+            <button type="submit" className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background">
+              Add lump sum
+            </button>
+          </div>
+        </form>
+
+        {data.lumpSums.length > 0 && (
+          <ul className="divide-y divide-black/10 rounded-lg border border-black/10 dark:divide-white/10 dark:border-white/10">
+            {data.lumpSums.map((l) => (
+              <li key={l.id} className="flex items-center justify-between px-4 py-2 text-sm">
+                <span>
+                  {l.name} — {l.date}
+                </span>
+                <div className="flex items-center gap-3">
+                  <span>{formatCurrency(l.amount)}</span>
+                  <button onClick={() => removeLumpSum(l.id)} className="text-xs text-red-600 hover:underline dark:text-red-400">
+                    Remove
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <StrategyCard
           title="Avalanche"
@@ -108,6 +200,45 @@ export default function PlanPage() {
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <section className="flex flex-col gap-4">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-black/60 dark:text-white/60">
+          Actual vs. plan
+        </h2>
+        {!pace.hasEnoughHistory ? (
+          <p className="text-sm text-black/50 dark:text-white/50">
+            Balance history is recorded automatically whenever you edit a debt or log a payment. Check back after
+            a few updates to see how your actual pace compares to the plan above.
+          </p>
+        ) : (
+          <>
+            <p className="text-sm">
+              Actual pace: paying down about{" "}
+              <span className="font-medium">{formatCurrency(pace.actualMonthlyPace ?? 0)}/mo</span>.{" "}
+              {pace.projectedMonthsAtActualPace !== null ? (
+                <>
+                  At that rate, you&apos;d be debt-free in{" "}
+                  <span className="font-medium">{formatMonths(pace.projectedMonthsAtActualPace)}</span> — the plan
+                  above projects {formatMonths(results.avalanche.months)} with avalanche.
+                </>
+              ) : (
+                "Balance hasn't trended down yet, so a payoff date can't be projected from actual pace."
+              )}
+            </p>
+            <div className="h-64 rounded-lg border border-black/10 p-4 dark:border-white/10">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={progressChartData} margin={{ top: 5, right: 20, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                  <XAxis dataKey="date" fontSize={12} />
+                  <YAxis tickFormatter={(v) => formatCurrency(v)} fontSize={12} width={90} />
+                  <Tooltip formatter={(v) => formatCurrency(Number(v))} />
+                  <Line type="monotone" dataKey="balance" stroke="#16a34a" dot strokeWidth={2} name="Actual balance" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }
